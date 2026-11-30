@@ -1,52 +1,90 @@
-"""Load NIST SP 800-171 Rev 3 from NIST's official OSCAL catalog.
+"""Load NIST SP 800-171 requirements from NIST's official machine-readable sources.
 
-Source of truth: https://github.com/usnistgov/oscal-content
-(nist.gov/SP800-171/rev3/json/NIST_SP800-171_rev3_catalog.json)
+Revision 3 (May 2024): NIST's OSCAL catalog
+    https://github.com/usnistgov/oscal-content
+    nist.gov/SP800-171/rev3/json/NIST_SP800-171_rev3_catalog.json
+
+Revision 2 (Feb 2020, incl. Jan 2021 updates): NIST's security requirements CSV
+    https://csrc.nist.gov/pubs/sp/800/171/r2/upd1/final  (Supplemental Material)
+    Rev 2 is what CMMC Level 2 is built on (32 CFR 170), even though NIST has
+    marked it superseded by Rev 3.
 
 Design choice: one chunk per requirement. A requirement is the unit an
-assessor talks about ("03.05.03 Multi-Factor Authentication"), so it is
-also the unit we retrieve and cite. Using NIST's structured OSCAL data
-instead of the PDF means we never split a requirement in half.
+assessor talks about ("3.5.3", "03.05.03"), so it is also the unit we
+retrieve and cite. Using NIST's structured data instead of the PDF means we
+never split a requirement in half.
+
+The two revisions use different ID formats, which keeps citations unambiguous:
+    Rev 2: 3.5.3        Rev 3: 03.05.03
 """
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 import re
 import urllib.request
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-CATALOG_URL = (
-    "https://raw.githubusercontent.com/usnistgov/oscal-content/main/"
-    "nist.gov/SP800-171/rev3/json/NIST_SP800-171_rev3_catalog.json"
-)
+REVISIONS = ("2", "3")
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
-RAW_PATH = DATA_DIR / "NIST_SP800-171_rev3_catalog.json"
-CHUNKS_PATH = DATA_DIR / "chunks.jsonl"
+
+SOURCES = {
+    "3": {
+        "url": "https://raw.githubusercontent.com/usnistgov/oscal-content/main/"
+               "nist.gov/SP800-171/rev3/json/NIST_SP800-171_rev3_catalog.json",
+        "raw": DATA_DIR / "NIST_SP800-171_rev3_catalog.json",
+    },
+    "2": {
+        "url": "https://csrc.nist.gov/files/pubs/sp/800/171/r2/upd1/final/docs/"
+               "sp800-171r2-security-reqs.csv",
+        "raw": DATA_DIR / "sp800-171r2-security-reqs.csv",
+    },
+}
+
+# Kept for backward compatibility with earlier code/tests.
+RAW_PATH = SOURCES["3"]["raw"]
 
 # OSCAL marks organization-defined parameters inline like this:
 #   {{ insert: param, A.03.01.01.ODP.01 }}
 _PARAM_RE = re.compile(r"\{\{\s*insert:\s*param,\s*([^}\s]+)\s*\}\}")
+
+# Rev 2 CSV statements carry footnote markers like "[24] [25]."
+_FOOTNOTE_RE = re.compile(r"\s*(\[\d+\]\s*)+")
+
+
+def chunks_path(rev: str) -> Path:
+    return DATA_DIR / f"chunks_rev{rev}.jsonl"
 
 
 @dataclass
 class Requirement:
     """One SP 800-171 requirement, flattened into searchable text."""
 
-    req_id: str  # "03.05.03"
-    title: str  # "Multi-Factor Authentication"
+    req_id: str  # "03.05.03" (Rev 3) or "3.5.3" (Rev 2)
+    title: str  # "Multi-Factor Authentication" (Rev 2 has no titles)
     family: str  # "Identification and Authentication"
     statement: str  # the requirement text an organization must meet
     discussion: str = ""  # NIST's guidance ("Discussion" in the PDF)
     withdrawn: bool = False
     withdrawn_note: str = ""  # e.g. "Incorporated into 03.01.12."
     objectives: list[str] = field(default_factory=list)  # assessment objectives
+    rev: str = "3"
+    req_type: str = ""  # Rev 2 only: "Basic" or "Derived"
+
+    @property
+    def label(self) -> str:
+        """Short human label: '03.05.03 Multi-Factor Authentication' or '3.5.3 (Basic)'."""
+        if self.title:
+            return f"{self.req_id} {self.title}"
+        return f"{self.req_id} ({self.req_type})" if self.req_type else self.req_id
 
     def to_text(self) -> str:
         """The text that gets indexed and shown to the LLM."""
-        lines = [f"{self.req_id} {self.title} (Family: {self.family})"]
+        lines = [f"SP 800-171 Rev {self.rev}, {self.label} (Family: {self.family})"]
         if self.withdrawn:
             lines.append(f"WITHDRAWN. {self.withdrawn_note}".strip())
             return "\n".join(lines)
@@ -56,13 +94,21 @@ class Requirement:
         return "\n".join(lines)
 
 
-def download_catalog(url: str = CATALOG_URL, dest: Path = RAW_PATH) -> Path:
-    """Fetch the official OSCAL JSON from NIST's GitHub repo."""
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    with urllib.request.urlopen(url, timeout=60) as resp:  # noqa: S310 (fixed https URL)
-        dest.write_bytes(resp.read())
-    return dest
+def download(rev: str) -> Path:
+    """Fetch the official source file for a revision."""
+    src = SOURCES[rev]
+    src["raw"].parent.mkdir(parents=True, exist_ok=True)
+    with urllib.request.urlopen(src["url"], timeout=60) as resp:  # noqa: S310 (fixed https URL)
+        src["raw"].write_bytes(resp.read())
+    return src["raw"]
 
+
+# Kept so older call sites keep working.
+def download_catalog() -> Path:
+    return download("3")
+
+
+# ---------------------------------------------------------------- Rev 3 (OSCAL)
 
 def _param_labels(control: dict) -> dict[str, str]:
     """Map parameter IDs to readable text, NIST style: [Assignment: ...]."""
@@ -118,7 +164,7 @@ def _withdrawn_note(control: dict) -> str:
 
 
 def parse_catalog(catalog_json: dict) -> list[Requirement]:
-    """Turn the OSCAL catalog into a flat list of Requirements."""
+    """Turn the Rev 3 OSCAL catalog into a flat list of Requirements."""
     reqs: list[Requirement] = []
     for group in catalog_json["catalog"]["groups"]:
         family = group["title"]
@@ -134,6 +180,7 @@ def parse_catalog(catalog_json: dict) -> list[Requirement]:
                         statement="",
                         withdrawn=True,
                         withdrawn_note=_withdrawn_note(control),
+                        rev="3",
                     )
                 )
                 continue
@@ -157,12 +204,63 @@ def parse_catalog(catalog_json: dict) -> list[Requirement]:
                     statement="\n".join(statement),
                     discussion=discussion,
                     objectives=objectives,
+                    rev="3",
                 )
             )
     return reqs
 
 
-def save_chunks(reqs: list[Requirement], path: Path = CHUNKS_PATH) -> Path:
+# ---------------------------------------------------------------- Rev 2 (CSV)
+
+def _clean(s: str) -> str:
+    return re.sub(r"[ \t]+", " ", (s or "")).strip()
+
+
+def parse_rev2_csv(text: str) -> list[Requirement]:
+    """Turn NIST's Rev 2 security requirements CSV into Requirements.
+
+    Columns (from NIST's file): Family, Basic/Derived Security Requirement,
+    Identifier, Sort-As, " Security Requirement" (leading space in the
+    header), Discussion. Some discussions end with footnote text.
+    """
+    reader = csv.DictReader(io.StringIO(text))
+    # Normalize header whitespace so " Security Requirement" works.
+    reader.fieldnames = [f.strip() for f in reader.fieldnames or []]
+    reqs = []
+    for row in reader:
+        rid = _clean(row.get("Identifier", ""))
+        if not rid:
+            continue
+        family = _clean(row["Family"])
+        # NIST's file has "Incident response"; every other family is title case.
+        family = "Incident Response" if family.lower() == "incident response" else family
+        statement = _FOOTNOTE_RE.sub(" ", row["Security Requirement"]).strip()
+        # "accounts.[24] [25]." leaves "accounts. ." -> "accounts."
+        statement = re.sub(r"\.(\s*\.)+\s*$", ".", statement)
+        reqs.append(
+            Requirement(
+                req_id=rid,
+                title="",
+                family=family,
+                statement=statement,
+                discussion=row.get("Discussion", "").strip(),
+                rev="2",
+                req_type=_clean(row.get("Basic/Derived Security Requirement", "")),
+            )
+        )
+    return reqs
+
+
+# ---------------------------------------------------------------- storage
+
+def parse(rev: str) -> list[Requirement]:
+    raw = SOURCES[rev]["raw"]
+    if rev == "3":
+        return parse_catalog(json.loads(raw.read_text(encoding="utf-8")))
+    return parse_rev2_csv(raw.read_text(encoding="utf-8-sig"))
+
+
+def save_chunks(reqs: list[Requirement], path: Path) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8") as f:
         for r in reqs:
@@ -170,7 +268,8 @@ def save_chunks(reqs: list[Requirement], path: Path = CHUNKS_PATH) -> Path:
     return path
 
 
-def load_chunks(path: Path = CHUNKS_PATH) -> list[Requirement]:
+def load_chunks(rev: str = "3") -> list[Requirement]:
+    path = chunks_path(rev)
     if not path.exists():
         raise FileNotFoundError(
             f"{path} not found. Run `python -m nist_rag ingest` first."
@@ -179,10 +278,10 @@ def load_chunks(path: Path = CHUNKS_PATH) -> list[Requirement]:
         return [Requirement(**json.loads(line)) for line in f if line.strip()]
 
 
-def ingest(download: bool = True) -> list[Requirement]:
-    """Download (optional), parse, and save chunks. Returns the requirements."""
-    if download or not RAW_PATH.exists():
-        download_catalog()
-    reqs = parse_catalog(json.loads(RAW_PATH.read_text(encoding="utf-8")))
-    save_chunks(reqs)
+def ingest(rev: str = "3", download_fresh: bool = True) -> list[Requirement]:
+    """Download (optional), parse, and save chunks for one revision."""
+    if download_fresh or not SOURCES[rev]["raw"].exists():
+        download(rev)
+    reqs = parse(rev)
+    save_chunks(reqs, chunks_path(rev))
     return reqs

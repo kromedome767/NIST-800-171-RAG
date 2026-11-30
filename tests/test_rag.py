@@ -10,8 +10,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from nist_rag.answer import SYSTEM_PROMPT, ask, build_user_prompt
-from nist_rag.catalog import RAW_PATH, _item_label, parse_catalog
+from nist_rag.answer import SYSTEM_PROMPT, ask, build_user_prompt, system_prompt
+from nist_rag.catalog import RAW_PATH, _item_label, parse, parse_catalog
 from nist_rag.llm import ClaudeBackend, OllamaBackend, get_backend
 from nist_rag.search import Index, extract_ids, tokenize_query
 
@@ -24,6 +24,16 @@ def reqs():
 @pytest.fixture(scope="module")
 def index(reqs):
     return Index(reqs)
+
+
+@pytest.fixture(scope="module")
+def reqs2():
+    return parse("2")
+
+
+@pytest.fixture(scope="module")
+def index2(reqs2):
+    return Index(reqs2)
 
 
 # ---------- ingestion ----------
@@ -93,6 +103,68 @@ def test_withdrawn_excluded_by_default(index):
 
 def test_synonyms_expand():
     assert "authent" in " ".join(tokenize_query("MFA"))
+
+
+# ---------- Rev 2 (what CMMC Level 2 uses) ----------
+
+def test_rev2_counts_and_families(reqs2):
+    # Rev 2: 110 requirements in 14 families.
+    assert len(reqs2) == 110
+    assert len({r.family for r in reqs2}) == 14
+    assert all(r.rev == "2" and not r.withdrawn for r in reqs2)
+    assert "Incident Response" in {r.family for r in reqs2}  # normalized from NIST's casing
+
+
+def test_rev2_basic_derived_split(reqs2):
+    # Counts as they appear in NIST's CSV; guards against parsing regressions.
+    types = [r.req_type for r in reqs2]
+    assert types.count("Basic") == 31 and types.count("Derived") == 79
+
+
+def test_rev2_footnotes_stripped(reqs2):
+    mfa = next(r for r in reqs2 if r.req_id == "3.5.3")
+    assert mfa.statement.endswith("non-privileged accounts.")
+    assert not any("[" in r.statement or ".." in r.statement for r in reqs2)
+
+
+@pytest.mark.parametrize("query,expected", [
+    ("Do we need MFA for privileged accounts?", "3.5.3"),
+    ("split tunneling", "3.13.7"),
+    ("how often do we patch", "3.14.1"),
+    ("do we need a POA&M", "3.12.2"),
+])
+def test_rev2_top_hit(index2, query, expected):
+    assert index2.search(query, k=1)[0].requirement.req_id == expected
+
+
+def test_rev2_retention_in_top_k(index2):
+    # 3.3.1 "Create and retain system audit logs" ranks 2nd behind 3.3.8; fine for k=5.
+    ids = [h.requirement.req_id for h in index2.search("audit log retention", k=3)]
+    assert "3.3.1" in ids
+
+
+@pytest.mark.parametrize("q,ids", [
+    ("what is 3.5.3", ["3.5.3"]),
+    ("what is 03.05.03", ["3.5.3"]),  # Rev 3-style input, normalized for Rev 2
+    ("3.13.11 and 3.1.1", ["3.13.11", "3.1.1"]),
+])
+def test_rev2_id_format(q, ids):
+    assert extract_ids(q, rev="2") == ids
+
+
+def test_rev2_citations_and_prompt(index2):
+    fake = FakeBackend("Yes [3.5.3]. Also [3.99.1] and [03.05.03].")
+    ans = ask("Do we need MFA?", index2, fake)
+    assert "Revision 2" in fake.seen[0] and "[3.5.3]" in fake.seen[0]
+    assert ans.rev == "2"
+    # Rev 3-style [03.05.03] is not a Rev 2 citation, so it isn't counted.
+    assert ans.cited_ids == ["3.5.3", "3.99.1"]
+    assert ans.uncited_sources == ["3.99.1"]
+
+
+def test_system_prompt_differs_by_rev():
+    assert "Revision 3" in system_prompt("3") and "Revision 2" in system_prompt("2")
+    assert SYSTEM_PROMPT == system_prompt("3")
 
 
 # ---------- generation ----------

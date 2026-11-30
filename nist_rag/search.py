@@ -2,8 +2,8 @@
 
 Two strategies, combined:
 
-1. Exact ID lookup. If the question names a requirement ("03.05.03",
-   "3.5.3", or Rev 2 style "3.5.3"), that requirement is returned first.
+1. Exact ID lookup. If the question names a requirement ("03.05.03" or
+   "3.5.3"), it is normalized to the index's revision and returned first.
 2. BM25 keyword ranking over every requirement's text.
 
 Why BM25 and not embeddings? The corpus is ~100 requirements written in
@@ -36,15 +36,16 @@ _STOPWORDS = frozenset(
     can my our we you your""".split()
 )
 
-# Matches "03.05.03", "3.05.03", "3.5.3".
-_ID_RE = re.compile(r"\b0?3\.(\d{1,2})\.(\d{1,2})\b")
+# Matches "03.05.03", "3.05.03", "3.5.3" (but not inside longer numbers).
+_ID_RE = re.compile(r"(?<![\d.])0?3\.(\d{1,2})\.(\d{1,2})(?![\d.]*\d)")
 
 
 # Acronyms and plain-English words people use vs. the words NIST uses.
 # Applied to queries only, so the source text is never altered.
 _SYNONYMS = {
-    "mfa": "multi factor authentication",
-    "2fa": "multi factor authentication",
+    # Rev 3 writes "multi-factor", Rev 2 writes "multifactor"; cover both.
+    "mfa": "multi factor multifactor authentication",
+    "2fa": "multi factor multifactor authentication",
     "cui": "controlled unclassified information",
     "fips": "fips cryptographic",
     "vpn": "remote access",
@@ -101,9 +102,14 @@ def tokenize_query(query: str) -> list[str]:
     return tokenize(" ".join(words))
 
 
-def extract_ids(query: str) -> list[str]:
-    """Normalize any requirement numbers in the query to '03.FF.RR' form."""
-    return [f"03.{int(f):02d}.{int(r):02d}" for f, r in _ID_RE.findall(query)]
+def format_id(family: int, req: int, rev: str) -> str:
+    """Rev 3 IDs look like 03.05.03; Rev 2 IDs look like 3.5.3."""
+    return f"03.{family:02d}.{req:02d}" if rev == "3" else f"3.{family}.{req}"
+
+
+def extract_ids(query: str, rev: str = "3") -> list[str]:
+    """Normalize any requirement numbers in the query to the given revision's format."""
+    return [format_id(int(f), int(r), rev) for f, r in _ID_RE.findall(query)]
 
 
 @dataclass
@@ -118,6 +124,7 @@ class Index:
 
     def __init__(self, reqs: list[Requirement], k1: float = 1.5, b: float = 0.75):
         self.reqs = reqs
+        self.rev = reqs[0].rev if reqs else "3"
         self.k1, self.b = k1, b
         self.by_id = {r.req_id: r for r in reqs}
         # Title and family are repeated to weight them above body text.
@@ -146,7 +153,7 @@ class Index:
         hits: list[Hit] = []
         seen: set[str] = set()
 
-        for rid in extract_ids(query):
+        for rid in extract_ids(query, self.rev):
             if rid in self.by_id and rid not in seen:
                 hits.append(Hit(self.by_id[rid], float("inf"), "id match"))
                 seen.add(rid)

@@ -1,3 +1,15 @@
+## About the project and what I learned
+
+I wanted to create a project that is useful and gives me exposure to directing LLMs to create and refine potential solutions to problems. NIST and Cybersecurity Maturity Model Certification (CMMC) keep popping up in my feeds so I wanted to create something where I could ask a plain English question and receive a cited answer from the source.
+
+There is a citation checker in this that checks every requirement the model cites was actually in the material it was given, but could potentially tell you everything is good when its not. An example might be correctly associating MFA to 3.5.3, but drawing the incorrect conclusion that MFA is not required for admins, or something like that.
+
+I had created a similar project for asking/answering questions about the tabletop game Warhammer 40k, but was concerned about publishing their rules. In the Warhammer game, there are many different rulebooks, supplements, codexes, errata, and other balance patches, so I wanted a one stop shop to ask questions since I'm not a professional and want to have smooth evenings with my friends rolling dice instead of researching.
+
+Creating this seemed like an interesting way to demonstrate something a little more professional than board game rules.
+
+Closing the citation and conclusion gap is my next goal.
+
 # NIST-800-171-RAG
 
 Ask questions about **NIST SP 800-171** (Rev 2 and Rev 3) and get answers cited to the
@@ -133,10 +145,6 @@ model misdescribing a requirement it was actually given.
 - [ ] SP 800-171A assessment objectives ("how would an assessor check this?")
 - [ ] Optional embedding retriever, compared against BM25 on a small eval set
 - [ ] Simple web UI
-
-## What I learned
-
-<!-- Write this in your own words once you've worked through the code. -->
 
 ## Data sources and license
 

@@ -4,6 +4,8 @@ I wanted to create a project that is useful and gives me exposure to directing L
 
 There is a citation checker in this that checks every requirement the model cites was actually in the material it was given, but could potentially tell you everything is good when its not. An example might be correctly associating MFA to 3.5.3, but drawing the incorrect conclusion that MFA is not required for admins, or something like that.
 
+When reading through the NIST docs, I was interested to see that REV2 is generally used for the audits and not totally deprecated after REV3. So, I directed Claude to add REV2 into here as well.
+
 I had created a similar project for asking/answering questions about the tabletop game Warhammer 40k, but was concerned about publishing their rules. In the Warhammer game, there are many different rulebooks, supplements, codexes, errata, and other balance patches, so I wanted a one stop shop to ask questions since I'm not a professional and want to have smooth evenings with my friends rolling dice instead of researching.
 
 Creating this seemed like an interesting way to demonstrate something a little more professional than board game rules.

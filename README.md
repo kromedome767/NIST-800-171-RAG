@@ -1,10 +1,10 @@
 ## About the project and what I learned
 
-I wanted to create a project that is useful and gives me exposure to directing LLMs to create and refine potential solutions to problems. NIST and Cybersecurity Maturity Model Certification (CMMC) keep popping up in my feeds so I wanted to create something where I could ask a plain English question and receive a cited answer from the source.
+I wanted to create a project that is useful and gives me exposure to directing LLMs to create and refine solutions to problems. NIST and Cybersecurity Maturity Model Certification (CMMC) keep popping up in my feeds so I wanted to create something where I could ask a plain English question and receive a cited answer from the source.
 
 There is a citation checker in this that checks every requirement the model cites was actually in the material it was given, but could potentially tell you everything is good when its not. An example might be correctly associating MFA to 3.5.3, but drawing the incorrect conclusion that MFA is not required for admins, or something like that.
 
-When digging into the CMMC rule, I was interested to see that Level 2 assessments still use Rev 2, even though NIST has superseded it with Rev 3. So I directed Claude to add Rev 2 as well.
+When digging into the CMMC rules, I was interested to see that Level 2 assessments still use Rev 2, even though NIST has superseded it with Rev 3. So I directed Claude to add Rev 2 as well.
 
 I had created a similar project for asking/answering questions about the tabletop game Warhammer 40k, but was concerned about publishing their rules. In the Warhammer game, there are many different rulebooks, supplements, codexes, errata, and other balance patches, so I wanted a one stop shop to ask questions since I'm not a professional and want to have smooth evenings with my friends rolling dice instead of researching.
 
@@ -110,7 +110,7 @@ per question. The citation check is plain code, not a second model.
 
 ## Design decisions
 
-**Structured sources, not PDFs.** NIST publishes both revisions in machine-readable
+**Structured sources.** NIST publishes both revisions in machine-readable
 form. Parsing those means a requirement is never split mid-sentence and every chunk
 carries its real ID and family.
 
@@ -123,11 +123,10 @@ air-gapped, and every result can be explained. The tradeoff is weaker handling o
 paraphrase ("keep logs" vs. "retain audit records"), partly covered by a small synonym
 map. Embeddings can slot in behind the same `search()` interface.
 
-**Two backends.** The Claude API gives the best answers. Ollama keeps everything on
-local hardware, which matters in environments that handle CUI.
+**Two backends.** The Claude API gives the best answers. Ollama keeps everything 
+local.
 
-**Guardrails in the prompt and in code.** The model is told not to invent assignment
-values and not to declare anyone compliant. The code independently checks its
+**Guardrails in the prompt and in code.** The code independently checks its
 citations. That check catches made-up requirement numbers; it does **not** catch a
 model misdescribing a requirement it was actually given.
 
